@@ -81,10 +81,11 @@ const SCREENS = {
 
     return [h('div', { class: 'stack' },
       h('div', { class: 'bar' },
-        h('button', { 'aria-label': 'Previous month', onclick: () => move(-1) }, '←'),
         h('h1', {}, month.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })),
-        h('button', { 'aria-label': 'Next month', onclick: () => move(1) }, '→')),
-      h('div', { class: 'month' },
+        h('div', { class: 'arrows' },
+          h('button', { 'aria-label': 'Previous month', onclick: () => move(-1) }, '‹'),
+          h('button', { 'aria-label': 'Next month', onclick: () => move(1) }, '›'))),
+      h('div', { class: 'card month' },
         ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => h('span', {}, d)),
         Array.from({ length: blanks }, () => h('i')),
         Array.from({ length: count }, (_, i) => {
@@ -102,10 +103,10 @@ const SCREENS = {
         (day !== today() || toKey(month).slice(0, 7) !== today().slice(0, 7)) &&
           h('button', { class: 'text', onclick: () => { day = today(); month = new Date(); render(); } }, 'Go to today')),
       entries.length
-        ? h('ul', { class: 'list' }, entries.map((e) => h('li', {},
+        ? h('ul', { class: 'card list' }, entries.map((e) => h('li', {},
             h('button', { onclick: () => openLog(e, e) },
               h('span', { class: 'name' }, e.name), h('span', { class: 'dim' }, setsText(e))))))
-        : h('p', { class: 'dim' }, 'Nothing logged on this day.'),
+        : h('p', { class: 'card empty dim' }, 'Nothing logged on this day.'),
       h('button', { class: 'primary', onclick: () => go('exercises') }, 'Add exercise'))];
   },
 
@@ -113,9 +114,14 @@ const SCREENS = {
     const shown = pool().filter((e) =>
       (place === 'all' || e.place === place || e.place === 'both') &&
       (part === 'All' || (part === 'HYROX' ? e.race : e.part === part)));
-    const select = h('select', { 'aria-label': 'Body part', onchange: (ev) => { part = ev.target.value; render(); } },
-      [['All', 'All body parts'], ['HYROX', 'HYROX race stations'], ...PARTS.map((p) => [p, p])]
-        .map(([value, label]) => h('option', { value, selected: value === part }, label)));
+    const chips = h('div', { class: 'chips' }, ['All', 'HYROX', ...PARTS].map((p) =>
+      h('button', { 'aria-pressed': String(p === part), onclick: () => {
+        part = p;
+        const x = $('.chips').scrollLeft;
+        render();
+        $('.chips').scrollLeft = x;   // keep the row where it was
+      } }, p)));
+    const groups = PARTS.map((p) => [p, shown.filter((e) => e.part === p)]).filter(([, list]) => list.length);
 
     return [h('div', { class: 'stack' },
       h('h1', {}, 'Exercises'),
@@ -124,12 +130,14 @@ const SCREENS = {
         h('button', { class: 'text', onclick: () => { day = today(); month = new Date(); render(); } }, 'Use today')),
       h('div', { class: 'segments' }, [['all', 'All'], ['gym', 'Gym'], ['out', 'No gym']].map(([value, label]) =>
         h('button', { 'aria-pressed': String(place === value), onclick: () => { place = value; render(); } }, label))),
-      select,
+      chips,
       shown.length
-        ? h('ul', { class: 'list' }, shown.map((e) => h('li', {},
-            h('button', { onclick: () => openLog(e) },
-              h('span', { class: 'name' }, e.name),
-              h('span', { class: 'dim' }, e.part, e.race && h('span', { class: 'race' }, ` · Race: ${e.race}`))))))
+        ? groups.map(([p, list]) => h('section', {},
+            h('h2', { class: 'group' }, p),
+            h('ul', { class: 'card list' }, list.map((e) => h('li', {},
+              h('button', { class: 'row', onclick: () => openLog(e) },
+                h('span', { class: 'name' }, e.name),
+                e.race && h('span', { class: 'race' }, `Race ${e.race}`)))))))
         : h('p', { class: 'dim' }, 'No exercises match. Change the filters or add your own.'),
       h('button', { class: 'secondary', onclick: openNewExercise }, 'Create your own exercise'))];
   },
@@ -162,7 +170,7 @@ const SCREENS = {
         h('button', { class: 'text', onclick: () => go('settings') }, 'Open Settings')),
       food.photo && h('img', { class: 'photo', src: food.photo, alt: 'Your food' }),
       food.error && h('p', { class: 'error', role: 'alert' }, food.error),
-      r && h('div', { class: 'stack', role: 'status' },
+      r && h('div', { class: 'card pad stack', role: 'status' },
         h('h2', {}, r.dish),
         h('div', { class: 'totals' },
           h('div', {}, h('b', {}, `~${r.calories}`), 'calories'),
@@ -288,7 +296,7 @@ function openLog(source, editing) {
       h('h2', {}, source.name),
       h('button', { class: 'text', onclick: () => sheet.close() }, 'Cancel')),
     info?.how && h('p', {}, info.how),
-    info?.race && h('p', { class: 'race' }, `Race distance: ${info.race}`),
+    info?.race && h('p', {}, h('span', { class: 'race' }, `Race ${info.race}`)),
     !editing && last && h('p', { class: 'dim' }, `Last time (${dayLabel(last.key)}): ${setsText(last.entry)}`),
     rows,
     h('button', { class: 'secondary', onclick: () => { sets.push({ ...sets.at(-1) }); drawRows(); } }, 'Add set'),
