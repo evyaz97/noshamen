@@ -1,9 +1,11 @@
 import { EXERCISES, PARTS } from './exercises.js';
 import { shrink, estimate } from './food.js';
+import { shame } from './shame.js';
 
 // ---------- Saved data (stays on this phone) ----------
 // log:    { "2026-12-22": [{ id, exId, name, fields, sets: [{ reps: 10, kg: 40 }] }] }
 // foods:  { "2026-12-22": [{ id, dish, calories, protein_g }] }
+// race:   "2027-03-14"
 // custom: exercises you added yourself, same shape as in exercises.js
 const load = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -15,6 +17,7 @@ const save = (key, value) => {
 let log = load('ns.log', {});
 let custom = load('ns.custom', []);
 let foods = load('ns.food', {});
+let race = load('ns.race', null);
 
 // ---------- Small helpers ----------
 const $ = (sel) => document.querySelector(sel);
@@ -40,6 +43,8 @@ const today = () => toKey(new Date());
 const dayLabel = (key) => key === today() ? 'Today'
   : fromKey(key).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 
+const daysBetween = (from, to) => Math.round((fromKey(to) - fromKey(from)) / 864e5);
+
 const UNITS = { reps: 'reps', kg: 'kg', m: 'm', km: 'km', min: 'min', sec: 'sec' };
 const setText = (set, fields) =>
   fields.filter((f) => set[f] != null).map((f) => `${set[f]} ${UNITS[f]}`).join(' × ');
@@ -57,6 +62,26 @@ function trainingDaysThisWeek() {
   const d = new Date();
   return Array.from({ length: d.getDay() + 1 }, (_, i) => toKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - i)))
     .filter((key) => log[key]?.length).length;
+}
+
+function raceText() {
+  if (!race) return 'Set your race date';
+  const left = daysBetween(today(), race);
+  if (left < 0) return 'Race done. Set the next one';
+  if (left === 0) return 'Race day. Go!';
+  return `${left} ${left === 1 ? 'day' : 'days'} to HYROX`;
+}
+
+function shameMeter() {
+  const last = Object.keys(log).filter((k) => k <= today() && log[k].length).sort().at(-1);
+  if (!last) return h('p', {}, 'No workouts yet. The shame meter is watching.');
+  const { level, line } = shame(daysBetween(last, today()), daysBetween('2026-01-01', today()));
+  const n = trainingDaysThisWeek();
+  return h('div', { class: 'shame', 'data-level': level },
+    h('div', { class: 'meter', role: 'img', 'aria-label': `Shame level ${level} of 5` },
+      Array.from({ length: 5 }, (_, i) => h('i', { class: i < level && 'on' }))),
+    h('p', {}, line),
+    level === 0 && n > 0 && h('p', { class: 'week' }, `${n} training ${n === 1 ? 'day' : 'days'} this week`));
 }
 
 const pool = () => [...EXERCISES, ...custom];
@@ -90,12 +115,12 @@ function go(next) { tab = next; render(); scrollTo(0, 0); }
 
 const SCREENS = {
   home() {
-    const n = trainingDaysThisWeek();
     return [h('div', { class: 'home' },
       h('img', { src: 'hero.jpg', alt: '' }),
       h('div', { class: 'home-text' },
         h('h1', {}, 'NoShamen'),
-        h('p', {}, n ? `${n} training ${n === 1 ? 'day' : 'days'} this week` : 'No training yet this week'),
+        h('button', { class: 'race-date', onclick: openRace }, raceText()),
+        shameMeter(),
         h('button', { class: 'primary', onclick: () => { day = today(); month = new Date(); go('exercises'); } }, 'Log a workout')))];
   },
 
@@ -425,9 +450,33 @@ function openNewExercise() {
   sheet.showModal();
 }
 
+function openRace() {
+  const input = h('input', { type: 'date', min: today() });
+  input.value = race || '';
+  const error = h('p', { class: 'error', role: 'alert' });
+  const store = (value) => {
+    if (!save('ns.race', value)) return;
+    race = value;
+    sheet.close();
+    render();
+  };
+  sheet.replaceChildren(h('div', { class: 'stack' },
+    h('div', { class: 'bar' }, h('h2', {}, 'Race date'),
+      h('button', { class: 'text', onclick: () => sheet.close() }, 'Cancel')),
+    h('label', { class: 'field' }, 'When is your HYROX?', input),
+    error,
+    h('button', { class: 'primary', onclick: () => {
+      if (!input.value) error.textContent = 'Pick a date.';
+      else if (input.value < today()) error.textContent = 'That date has passed. Pick a later one.';
+      else store(input.value);
+    } }, 'Save'),
+    race && h('button', { class: 'danger', onclick: () => store(null) }, 'Remove race date')));
+  sheet.showModal();
+}
+
 // ---------- Backup ----------
 async function exportBackup() {
-  const file = new File([JSON.stringify({ app: 'NoShamen', log, custom, foods }, null, 1)],
+  const file = new File([JSON.stringify({ app: 'NoShamen', log, custom, foods, race }, null, 1)],
     `noshamen-${today()}.json`, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; }
@@ -443,6 +492,7 @@ const validBackup = (d) => d?.app === 'NoShamen' && d.log && typeof d.log === 'o
   && Object.entries(d.log).every(([key, list]) => /^\d{4}-\d\d-\d\d$/.test(key) && Array.isArray(list)
     && list.every((e) => e?.id && e.name && validFields(e.fields) && Array.isArray(e.sets)))
   && d.custom.every((e) => e?.id && e.name && validFields(e.fields))
+  && (d.race == null || /^\d{4}-\d\d-\d\d$/.test(d.race))
   && Object.values(d.foods ?? {}).every((list) => Array.isArray(list)
     && list.every((f) => f?.id && f.dish && Number.isFinite(f.calories) && Number.isFinite(f.protein_g)));
 
@@ -457,6 +507,7 @@ async function importBackup(file) {
   if (save('ns.custom', data.custom)) custom = data.custom;
   // Backups made before food was saved don't have this part
   if (data.foods && save('ns.food', data.foods)) foods = data.foods;
+  if (data.race && save('ns.race', data.race)) race = data.race;
   go('calendar');
 }
 

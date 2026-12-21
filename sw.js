@@ -1,6 +1,6 @@
 // Uses the newest version when online, and the saved copy when offline.
 const CACHE = 'noshamen';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'exercises.js', 'food.js', 'hero.jpg', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'exercises.js', 'food.js', 'shame.js', 'hero.jpg', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
