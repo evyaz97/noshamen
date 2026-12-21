@@ -140,3 +140,19 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .items { list-style: none; padding: 0; margin: 0; }
 .items li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .items li span:last-child { white-space: nowrap; color: var(--dim); }
+
+/* Home: always dark, because the photo is */
+.on-home { background: #0b0d0c; }
+.home { position: fixed; inset: 0 0 calc(env(safe-area-inset-bottom) + 61px); overflow: hidden; background: #0b0d0c; color: #fff; }
+.home img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; opacity: .85; }
+.home::after { content: ""; position: absolute; inset: 45% 0 0; background: linear-gradient(transparent, rgb(11 13 12 / .92) 75%); }
+.home-text { position: absolute; z-index: 1; inset: auto 0 0; max-width: 560px; margin: 0 auto; padding: 0 20px 24px; display: grid; gap: 4px; }
+.home-text h1 { font-size: 46px; font-weight: 800; letter-spacing: -.03em; }
+.home-text button { margin-top: 16px; }
+.on-home #tabs { background: #0b0d0c; border-color: #262c29; }
+.on-home #tabs button { color: #a0aca6; }
+.on-home #tabs [aria-current], .on-home .primary { color: #4fc58d; }
+.on-home .primary { background: #4fc58d; color: #08150e; }
+
+li.row { padding: 10px 0; }
+.list .remove { width: 44px; flex: none; min-height: 44px; padding: 0; text-align: center; color: var(--dim); }

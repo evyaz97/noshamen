@@ -3,6 +3,7 @@ import { shrink, estimate } from './food.js';
 
 // ---------- Saved data (stays on this phone) ----------
 // log:    { "2026-12-22": [{ id, exId, name, fields, sets: [{ reps: 10, kg: 40 }] }] }
+// foods:  { "2026-12-22": [{ id, dish, calories, protein_g }] }
 // custom: exercises you added yourself, same shape as in exercises.js
 const load = (key, fallback) => {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
@@ -13,6 +14,7 @@ const save = (key, value) => {
 };
 let log = load('ns.log', {});
 let custom = load('ns.custom', []);
+let foods = load('ns.food', {});
 
 // ---------- Small helpers ----------
 const $ = (sel) => document.querySelector(sel);
@@ -47,6 +49,16 @@ const setsText = (entry) => {
     ? `${texts.length} sets of ${texts[0]}` : texts.join(', ');
 };
 
+const foodTotal = (key) => {
+  const sum = (f) => (foods[key] || []).reduce((n, x) => n + x[f], 0);
+  return `~${sum('calories')} calories, ~${sum('protein_g')} g protein`;
+};
+function trainingDaysThisWeek() {
+  const d = new Date();
+  return Array.from({ length: d.getDay() + 1 }, (_, i) => toKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - i)))
+    .filter((key) => log[key]?.length).length;
+}
+
 const pool = () => [...EXERCISES, ...custom];
 function lastTime(exId, before) {
   for (const key of Object.keys(log).filter((k) => k <= before).sort().reverse()) {
@@ -57,7 +69,7 @@ function lastTime(exId, before) {
 }
 
 // ---------- Screens ----------
-let tab = 'calendar';
+let tab = 'home';
 let day = today();              // selected day; new exercises are saved to it
 let month = fromKey(day);       // any date inside the month on screen
 let place = 'all';
@@ -66,18 +78,34 @@ let food = { photo: null, hint: '', result: null, error: '', busy: false };
 
 function render() {
   view.replaceChildren(...SCREENS[tab]());
+  document.body.classList.toggle('on-home', tab === 'home');
+  document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
+    m.dataset.normal ||= m.content;
+    m.content = tab === 'home' ? '#0b0d0c' : m.dataset.normal;
+  });
   document.querySelectorAll('#tabs button').forEach((b) =>
     b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
 }
 function go(next) { tab = next; render(); scrollTo(0, 0); }
 
 const SCREENS = {
+  home() {
+    const n = trainingDaysThisWeek();
+    return [h('div', { class: 'home' },
+      h('img', { src: 'hero.jpg', alt: '' }),
+      h('div', { class: 'home-text' },
+        h('h1', {}, 'NoShamen'),
+        h('p', {}, n ? `${n} training ${n === 1 ? 'day' : 'days'} this week` : 'No training yet this week'),
+        h('button', { class: 'primary', onclick: () => { day = today(); month = new Date(); go('exercises'); } }, 'Log a workout')))];
+  },
+
   calendar() {
     const y = month.getFullYear(), m = month.getMonth();
     const move = (by) => { month = new Date(y, m + by, 1); render(); };
     const blanks = new Date(y, m, 1).getDay();
     const count = new Date(y, m + 1, 0).getDate();
     const entries = log[day] || [];
+    const eaten = foods[day] || [];
 
     return [h('div', { class: 'stack' },
       h('div', { class: 'bar' },
@@ -106,8 +134,13 @@ const SCREENS = {
         ? h('ul', { class: 'card list' }, entries.map((e) => h('li', {},
             h('button', { onclick: () => openLog(e, e) },
               h('span', { class: 'name' }, e.name), h('span', { class: 'dim' }, setsText(e))))))
-        : h('p', { class: 'card empty dim' }, 'Nothing logged on this day.'),
-      h('button', { class: 'primary', onclick: () => go('exercises') }, 'Add exercise'))];
+        : !eaten.length && h('p', { class: 'card empty dim' }, 'Nothing logged on this day.'),
+      h('button', { class: 'primary', onclick: () => go('exercises') }, 'Add exercise'),
+      eaten.length > 0 && [
+        h('div', {}, h('h2', {}, 'Food'), h('p', { class: 'dim' }, foodTotal(day))),
+        h('ul', { class: 'card list' }, eaten.map((f) => h('li', { class: 'row' },
+          h('div', {}, h('span', { class: 'name' }, f.dish), h('span', { class: 'dim' }, `~${f.calories} calories, ~${f.protein_g} g protein`)),
+          h('button', { class: 'remove', 'aria-label': `Delete ${f.dish}`, onclick: () => removeFood(day, f) }, '✕'))))])];
   },
 
   exercises() {
@@ -157,7 +190,10 @@ const SCREENS = {
       const current = food;
       Object.assign(current, { busy: true, error: '', result: null });
       render();
-      try { current.result = await estimate(current.photo, current.hint.trim(), key); }
+      try {
+        current.result = await estimate(current.photo, current.hint.trim(), key);
+        keepFood(current);
+      }
       catch (e) { current.error = e.message; }
       current.busy = false;
       if (tab === 'food' && food === current) render();
@@ -165,7 +201,8 @@ const SCREENS = {
     const r = food.result;
 
     return [h('div', { class: 'stack' },
-      h('h1', {}, 'Food'),
+      h('div', {}, h('h1', {}, 'Food'),
+        foods[today()]?.length > 0 && h('p', { class: 'dim' }, `Today: ${foodTotal(today())}`)),
       !key && h('p', {}, 'To get estimates, first add a free Gemini key. ',
         h('button', { class: 'text', onclick: () => go('settings') }, 'Open Settings')),
       food.photo && h('img', { class: 'photo', src: food.photo, alt: 'Your food' }),
@@ -177,7 +214,8 @@ const SCREENS = {
           h('div', {}, h('b', {}, `~${r.protein_g} g`), 'protein')),
         h('ul', { class: 'items' }, r.items.map((i) =>
           h('li', {}, h('span', {}, i.name), h('span', {}, `${i.calories} cal, ${i.protein_g} g`)))),
-        h('p', { class: 'dim' }, r.note)),
+        h('p', { class: 'dim' }, r.note),
+        food.saved && h('p', { class: 'dim' }, 'Saved. You can find it, or delete it, in the calendar.')),
       food.photo && key && [
         h('label', { class: 'field' }, 'Anything the photo doesn’t show? (optional)',
           (() => {
@@ -220,17 +258,60 @@ const SCREENS = {
   },
 };
 
+// ---------- Food log ----------
+// Estimating the same picture again replaces the earlier estimate instead of adding a second one.
+function keepFood(current) {
+  const at = current.saved || { key: today(), id: crypto.randomUUID() };
+  const { dish, calories, protein_g } = current.result;
+  const next = structuredClone(foods);
+  const list = (next[at.key] ||= []);
+  const entry = { id: at.id, dish, calories, protein_g };
+  const i = list.findIndex((f) => f.id === at.id);
+  if (i < 0) list.push(entry); else list[i] = entry;
+  if (!save('ns.food', next)) return;
+  foods = next;
+  current.saved = at;
+}
+
+function removeFood(key, entry) {
+  if (!confirm(`Delete ${entry.dish}?`)) return;
+  const next = structuredClone(foods);
+  next[key] = next[key].filter((f) => f.id !== entry.id);
+  if (!next[key].length) delete next[key];
+  if (!save('ns.food', next)) return;
+  foods = next;
+  render();
+}
+
 // ---------- Log sheet ----------
+// Sets being typed are kept as a draft, so they survive iPhone closing the app between sets.
+const clearDraft = () => localStorage.removeItem('ns.draft');
+sheet.addEventListener('close', clearDraft);
+function reopenDraft() {
+  const draft = load('ns.draft', null);
+  if (!draft) return;
+  const entry = draft.editId && log[draft.day]?.find((e) => e.id === draft.editId);
+  const source = draft.editId ? entry : pool().find((e) => e.id === draft.exId);
+  if (!source || !Array.isArray(draft.sets)) { clearDraft(); return; }
+  day = draft.day;
+  month = fromKey(day);
+  go('calendar');
+  openLog(source, entry || undefined, draft.sets);
+}
+
 // source: an exercise from the pool, or a saved entry when editing
-function openLog(source, editing) {
+function openLog(source, editing, draftSets) {
   const exId = editing ? editing.exId : source.id;
   const info = pool().find((e) => e.id === exId);
   const fields = source.fields;
   const targetDay = day;
   const last = lastTime(exId, targetDay);
   // Start from last time's numbers, so usually only small changes are needed.
-  const start = editing ? editing.sets : last?.entry.sets;
+  const start = draftSets || (editing ? editing.sets : last?.entry.sets);
   let sets = (start?.length ? start : [{}]).map((s) => ({ ...s }));
+  const keepDraft = () => {
+    try { localStorage.setItem('ns.draft', JSON.stringify({ day: targetDay, exId, editId: editing?.id, sets })); } catch { /* only a draft */ }
+  };
 
   const error = h('p', { class: 'error', role: 'alert' });
   const rows = h('div', { class: 'stack' });
@@ -240,12 +321,12 @@ function openLog(source, editing) {
       const input = h('input', { type: 'text', inputmode: f === 'reps' ? 'numeric' : 'decimal', placeholder: '0',
         'aria-label': `Set ${i + 1} ${UNITS[f]}`,
         onfocus: (ev) => ev.target.select(),
-        oninput: (ev) => { set[f] = ev.target.value; } });
+        oninput: (ev) => { set[f] = ev.target.value; keepDraft(); } });
       input.value = set[f] ?? '';
       return h('label', {}, input, h('span', {}, UNITS[f]));
     }),
     sets.length > 1 && h('button', { 'aria-label': `Remove set ${i + 1}`, class: 'danger',
-      onclick: () => { sets.splice(i, 1); drawRows(); } }, '✕'))));
+      onclick: () => { sets.splice(i, 1); drawRows(); keepDraft(); } }, '✕'))));
   drawRows();
 
   const commit = () => {
@@ -301,7 +382,7 @@ function openLog(source, editing) {
     info?.race && h('p', {}, h('span', { class: 'race' }, `Race ${info.race}`)),
     !editing && last && h('p', { class: 'dim' }, `Last time (${dayLabel(last.key)}): ${setsText(last.entry)}`),
     rows,
-    h('button', { class: 'secondary', onclick: () => { sets.push({ ...sets.at(-1) }); drawRows(); } }, 'Add set'),
+    h('button', { class: 'secondary', onclick: () => { sets.push({ ...sets.at(-1) }); drawRows(); keepDraft(); } }, 'Add set'),
     error,
     h('button', { class: 'primary', onclick: commit }, editing ? 'Save changes' : `Save to ${dayLabel(targetDay)}`),
     editing && h('button', { class: 'danger', onclick: remove }, 'Delete'),
@@ -346,7 +427,7 @@ function openNewExercise() {
 
 // ---------- Backup ----------
 async function exportBackup() {
-  const file = new File([JSON.stringify({ app: 'NoShamen', log, custom }, null, 1)],
+  const file = new File([JSON.stringify({ app: 'NoShamen', log, custom, foods }, null, 1)],
     `noshamen-${today()}.json`, { type: 'application/json' });
   if (navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file] }); return; }
@@ -361,7 +442,9 @@ const validFields = (f) => Array.isArray(f) && f.length > 0 && f.every((x) => Ob
 const validBackup = (d) => d?.app === 'NoShamen' && d.log && typeof d.log === 'object' && Array.isArray(d.custom)
   && Object.entries(d.log).every(([key, list]) => /^\d{4}-\d\d-\d\d$/.test(key) && Array.isArray(list)
     && list.every((e) => e?.id && e.name && validFields(e.fields) && Array.isArray(e.sets)))
-  && d.custom.every((e) => e?.id && e.name && validFields(e.fields));
+  && d.custom.every((e) => e?.id && e.name && validFields(e.fields))
+  && Object.values(d.foods ?? {}).every((list) => Array.isArray(list)
+    && list.every((f) => f?.id && f.dish && Number.isFinite(f.calories) && Number.isFinite(f.protein_g)));
 
 async function importBackup(file) {
   if (!file) return;
@@ -372,6 +455,8 @@ async function importBackup(file) {
   if (!save('ns.log', data.log)) return;
   log = data.log;
   if (save('ns.custom', data.custom)) custom = data.custom;
+  // Backups made before food was saved don't have this part
+  if (data.foods && save('ns.food', data.foods)) foods = data.foods;
   go('calendar');
 }
 
@@ -396,3 +481,4 @@ document.addEventListener('visibilitychange', () => {
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
 render();
+reopenDraft();
