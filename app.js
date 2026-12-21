@@ -1,9 +1,11 @@
 import { EXERCISES, PARTS } from './exercises.js';
 import { shrink, estimate } from './food.js';
 import { shame } from './shame.js';
+import { steps, total, clock, toSplits } from './sim.js';
 
 // ---------- Saved data (stays on this phone) ----------
 // log:    { "2026-12-22": [{ id, exId, name, fields, sets: [{ reps: 10, kg: 40 }] }] }
+//         A finished race simulation is an entry that also has sim: { mode, size, splits: [ms, ...] }
 // foods:  { "2026-12-22": [{ id, dish, calories, protein_g }] }
 // race:   "2027-03-14"
 // custom: exercises you added yourself, same shape as in exercises.js
@@ -18,6 +20,7 @@ let log = load('ns.log', {});
 let custom = load('ns.custom', []);
 let foods = load('ns.food', {});
 let race = load('ns.race', null);
+let running = load('ns.sim', null);   // race simulation in progress: { mode, size, start, marks }
 
 // ---------- Small helpers ----------
 const $ = (sel) => document.querySelector(sel);
@@ -49,6 +52,7 @@ const UNITS = { reps: 'reps', kg: 'kg', m: 'm', km: 'km', min: 'min', sec: 'sec'
 const setText = (set, fields) =>
   fields.filter((f) => set[f] != null).map((f) => `${set[f]} ${UNITS[f]}`).join(' × ');
 const setsText = (entry) => {
+  if (entry.sim) return clock(total(entry.sim.splits));
   const texts = entry.sets.map((s) => setText(s, entry.fields));
   return texts.length > 1 && texts.every((t) => t === texts[0])
     ? `${texts.length} sets of ${texts[0]}` : texts.join(', ');
@@ -104,6 +108,8 @@ let food = { photo: null, hint: '', result: null, error: '', busy: false };
 function render() {
   view.replaceChildren(...SCREENS[tab]());
   document.body.classList.toggle('on-home', tab === 'home');
+  tick();
+  keepAwake();
   document.querySelectorAll('meta[name="theme-color"]').forEach((m) => {
     m.dataset.normal ||= m.content;
     m.content = tab === 'home' ? '#0b0d0c' : m.dataset.normal;
@@ -121,8 +127,11 @@ const SCREENS = {
         h('h1', {}, 'NoShamen'),
         h('button', { class: 'race-date', onclick: openRace }, raceText()),
         shameMeter(),
-        h('button', { class: 'primary', onclick: () => { day = today(); month = new Date(); go('exercises'); } }, 'Log a workout')))];
+        h('button', { class: 'primary', onclick: () => { day = today(); month = new Date(); go('exercises'); } }, 'Log a workout'),
+        h('button', { class: 'secondary', onclick: () => go('sim') }, running ? 'Back to your simulation' : 'Race simulation')))];
   },
+
+  sim() { return [running ? simRunning() : simSetup()]; },
 
   calendar() {
     const y = month.getFullYear(), m = month.getMonth();
@@ -157,7 +166,7 @@ const SCREENS = {
           h('button', { class: 'text', onclick: () => { day = today(); month = new Date(); render(); } }, 'Go to today')),
       entries.length
         ? h('ul', { class: 'card list' }, entries.map((e) => h('li', {},
-            h('button', { onclick: () => openLog(e, e) },
+            h('button', { onclick: () => (e.sim ? openResult(e) : openLog(e, e)) },
               h('span', { class: 'name' }, e.name), h('span', { class: 'dim' }, setsText(e))))))
         : !eaten.length && h('p', { class: 'card empty dim' }, 'Nothing logged on this day.'),
       h('button', { class: 'primary', onclick: () => go('exercises') }, 'Add exercise'),
@@ -283,6 +292,148 @@ const SCREENS = {
   },
 };
 
+function removeEntry(key, entry) {
+  if (!confirm(`Delete ${entry.name} from this day?`)) return;
+  const next = structuredClone(log);
+  next[key] = next[key].filter((e) => e.id !== entry.id);
+  if (!next[key].length) delete next[key];
+  if (!save('ns.log', next)) return;
+  log = next;
+  sheet.close();
+  render();
+}
+
+// ---------- Race simulation ----------
+let simMode = 'gym';
+let simSize = 'full';
+const infoOf = (step) => EXERCISES.find((e) => e.id === step.id);
+
+function bestSim(mode, size, exceptId) {
+  return Object.values(log).flat()
+    .filter((e) => e.sim?.mode === mode && e.sim.size === size && e.id !== exceptId)
+    .sort((a, b) => total(a.sim.splits) - total(b.sim.splits))[0]?.sim.splits;
+}
+
+function setRunning(next) {
+  if (!save('ns.sim', next)) return false;
+  running = next;
+  return true;
+}
+
+function simSetup() {
+  const pick = (options, current, set) => h('div', { class: 'segments' }, options.map(([value, label]) =>
+    h('button', { 'aria-pressed': String(value === current), onclick: () => { set(value); render(); } }, label)));
+  const list = steps(simMode, simSize);
+  const best = bestSim(simMode, simSize);
+  return h('div', { class: 'stack' },
+    h('h1', {}, 'Race simulation'),
+    pick([['gym', 'Gym'], ['out', 'No gym']], simMode, (v) => { simMode = v; }),
+    pick([['full', 'Full race'], ['half', 'Half race']], simSize, (v) => { simSize = v; }),
+    h('p', { class: 'dim' }, `Run ${list[0].amount} before each station. Use a watch or treadmill for the distance.`),
+    h('ol', { class: 'card list' }, list.filter((s) => s.id !== 'run').map((s) =>
+      h('li', { class: 'row' }, h('span', { class: 'name' }, infoOf(s).name), h('span', { class: 'dim' }, s.amount)))),
+    best && h('p', {}, `Your best: ${clock(total(best))}`),
+    h('button', { class: 'primary', onclick: () => {
+      if (setRunning({ mode: simMode, size: simSize, start: Date.now(), marks: [] })) go('sim');
+    } }, 'Start'));
+}
+
+function simRunning() {
+  const list = steps(running.mode, running.size);
+  const i = running.marks.length;
+  const step = list[i], next = list[i + 1];
+  const info = infoOf(step);
+  const best = bestSim(running.mode, running.size);
+  return h('div', { class: 'stack sim' },
+    h('div', { class: 'bar' },
+      h('button', { class: 'danger', onclick: () => {
+        if (confirm('Stop this simulation? It will not be saved.') && setRunning(null)) render();
+      } }, 'Stop'),
+      h('span', { class: 'dim' }, `${i + 1} of ${list.length}`),
+      h('button', { class: 'text', disabled: i === 0, onclick: () => {
+        if (setRunning({ ...running, marks: running.marks.slice(0, -1) })) render();
+      } }, 'Undo')),
+    h('div', { class: 'progress', 'aria-hidden': 'true' }, list.map((_, n) => h('i', { class: n < i ? 'on' : n === i && 'now' }))),
+    h('div', {}, h('h1', {}, info.name), h('p', { class: 'amount' }, step.amount)),
+    h('p', { id: 'split' }),
+    h('p', {}, 'Total ', h('b', { id: 'total' }), best && ` · Best here ${clock(best[i])}`),
+    h('button', { class: 'primary done', onclick: markDone }, next ? 'Done' : 'Finish'),
+    h('p', { class: 'dim' }, next ? `Next: ${infoOf(next).name}, ${next.amount}` : 'Last one. Empty the tank.'),
+    step.id !== 'run' && h('p', { class: 'dim' }, info.how));
+}
+
+function markDone() {
+  const now = Date.now();
+  // A second tap within 2 seconds is a slip, not a finished station
+  if (now - (running.marks.at(-1) ?? running.start) < 2000) return;
+  const marks = [...running.marks, now];
+  if (marks.length < steps(running.mode, running.size).length) {
+    if (setRunning({ ...running, marks })) { render(); scrollTo(0, 0); }
+    return;
+  }
+  const { mode, size, start } = running;
+  const splits = toSplits({ start, marks });
+  const key = toKey(new Date(start));
+  const entry = {
+    id: crypto.randomUUID(), exId: 'race-sim',
+    name: `Race simulation${size === 'half' ? ', half' : ''}${mode === 'out' ? ', no gym' : ''}`,
+    fields: ['min'], sets: [{ min: Math.max(0.1, Math.round(total(splits) / 6000) / 10) }],
+    sim: { mode, size, splits },
+  };
+  const next = structuredClone(log);
+  (next[key] ||= []).push(entry);
+  if (!save('ns.log', next)) return;
+  log = next;
+  setRunning(null);
+  day = key;
+  month = fromKey(key);
+  go('calendar');
+  openResult(entry);
+}
+
+function openResult(entry) {
+  const { mode, size, splits } = entry.sim;
+  const key = day;
+  const list = steps(mode, size);
+  const sum = total(splits);
+  const best = bestSim(mode, size, entry.id);
+  // Compare whole seconds, so the difference matches the times on screen
+  const seconds = (ms) => Math.floor(ms / 1000) * 1000;
+  const diff = best && seconds(sum) - seconds(total(best));
+  const runs = total(splits.filter((_, i) => i % 2 === 0));
+  sheet.replaceChildren(h('div', { class: 'stack' },
+    h('div', { class: 'bar' }, h('h2', {}, entry.name),
+      h('button', { class: 'text', onclick: () => sheet.close() }, 'Close')),
+    h('div', {}, h('p', { class: 'result' }, clock(sum)),
+      best && h('p', {}, diff < 0 ? `Your best, by ${clock(-diff)}` : diff === 0 ? 'Same as your best' : `${clock(diff)} behind your best`)),
+    h('p', { class: 'dim' }, `Runs ${clock(runs)} · Stations ${clock(sum - runs)}`),
+    h('ol', { class: 'items' }, list.map((s, i) =>
+      h('li', {}, h('span', {}, infoOf(s).name), h('span', {}, clock(splits[i]))))),
+    h('button', { class: 'danger', onclick: () => removeEntry(key, entry) }, 'Delete')));
+  sheet.showModal();
+}
+
+function tick() {
+  if (tab !== 'sim' || !running) return;
+  const now = Date.now();
+  $('#split').textContent = clock(now - (running.marks.at(-1) ?? running.start));
+  $('#total').textContent = clock(now - running.start);
+}
+setInterval(tick, 250);
+
+// Keep the screen on during a simulation, where the phone allows it.
+let lock = null;
+let asking = false;
+async function keepAwake() {
+  const wanted = () => tab === 'sim' && running && !document.hidden;
+  if (wanted() && !asking && (!lock || lock.released)) {
+    asking = true;
+    try { lock = await navigator.wakeLock?.request('screen'); } catch { /* not allowed, fine */ }
+    asking = false;
+  }
+  if (!wanted() && lock) { lock.release(); lock = null; }
+}
+
 // ---------- Food log ----------
 // Estimating the same picture again replaces the earlier estimate instead of adding a second one.
 function keepFood(current) {
@@ -379,17 +530,6 @@ function openLog(source, editing, draftSets) {
     go('calendar');
   };
 
-  const remove = () => {
-    if (!confirm(`Delete ${source.name} from this day?`)) return;
-    const next = structuredClone(log);
-    next[targetDay] = next[targetDay].filter((e) => e.id !== editing.id);
-    if (!next[targetDay].length) delete next[targetDay];
-    if (!save('ns.log', next)) return;
-    log = next;
-    sheet.close();
-    render();
-  };
-
   const removeCustom = () => {
     if (!confirm(`Remove ${source.name} from your exercises? Saved workouts stay.`)) return;
     const next = custom.filter((e) => e.id !== exId);
@@ -410,7 +550,7 @@ function openLog(source, editing, draftSets) {
     h('button', { class: 'secondary', onclick: () => { sets.push({ ...sets.at(-1) }); drawRows(); keepDraft(); } }, 'Add set'),
     error,
     h('button', { class: 'primary', onclick: commit }, editing ? 'Save changes' : `Save to ${dayLabel(targetDay)}`),
-    editing && h('button', { class: 'danger', onclick: remove }, 'Delete'),
+    editing && h('button', { class: 'danger', onclick: () => removeEntry(targetDay, editing) }, 'Delete'),
     !editing && custom.some((e) => e.id === exId) && h('button', { class: 'danger', onclick: removeCustom }, 'Remove from my exercises')));
   sheet.showModal();
 }
@@ -488,9 +628,11 @@ async function exportBackup() {
 }
 
 const validFields = (f) => Array.isArray(f) && f.length > 0 && f.every((x) => Object.hasOwn(UNITS, x));
+const validSim = (s) => ['gym', 'out'].includes(s.mode) && ['full', 'half'].includes(s.size)
+  && Array.isArray(s.splits) && s.splits.length === 16 && s.splits.every(Number.isFinite);
 const validBackup = (d) => d?.app === 'NoShamen' && d.log && typeof d.log === 'object' && Array.isArray(d.custom)
   && Object.entries(d.log).every(([key, list]) => /^\d{4}-\d\d-\d\d$/.test(key) && Array.isArray(list)
-    && list.every((e) => e?.id && e.name && validFields(e.fields) && Array.isArray(e.sets)))
+    && list.every((e) => e?.id && e.name && validFields(e.fields) && Array.isArray(e.sets) && (!e.sim || validSim(e.sim))))
   && d.custom.every((e) => e?.id && e.name && validFields(e.fields))
   && (d.race == null || /^\d{4}-\d\d-\d\d$/.test(d.race))
   && Object.values(d.foods ?? {}).every((list) => Array.isArray(list)
@@ -523,6 +665,7 @@ $('#tabs').addEventListener('click', (ev) => {
 // If the app was left open overnight, move on to the new day.
 let openedOn = today();
 document.addEventListener('visibilitychange', () => {
+  keepAwake();
   if (document.hidden || openedOn === today()) return;
   if (day === openedOn && !sheet.open) { day = today(); month = new Date(); }
   openedOn = today();
@@ -531,5 +674,6 @@ document.addEventListener('visibilitychange', () => {
 
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
+if (running) tab = 'sim';
 render();
 reopenDraft();

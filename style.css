@@ -166,3 +166,18 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 li.row { padding: 10px 0; }
 .list .remove { width: 44px; flex: none; min-height: 44px; padding: 0; text-align: center; color: var(--dim); }
 input[type="date"] { -webkit-appearance: none; appearance: none; min-width: 0; text-align: left; }
+
+.home-text .secondary { margin-top: 6px; background: rgb(255 255 255 / .16); color: #fff; }
+
+/* Race simulation */
+.progress { display: flex; gap: 3px; }
+.progress i { flex: 1; height: 6px; border-radius: 3px; background: var(--soft); }
+.progress .on { background: var(--accent); }
+.progress .now { background: var(--dim); }
+.sim .bar button { padding: 0; min-width: 60px; text-align: left; }
+.sim .bar .text { text-align: right; }
+.amount { font-size: 24px; }
+#split { font-size: 88px; line-height: 1; font-weight: 750; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+#total, .result { font-variant-numeric: tabular-nums; }
+.sim .done { min-height: 120px; font-size: 30px; }
+.result { font-size: 46px; line-height: 1.1; font-weight: 750; }
