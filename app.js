@@ -166,7 +166,7 @@ const SCREENS = {
 
     return [h('div', { class: 'stack' },
       h('h1', {}, 'Food'),
-      !key && h('p', {}, 'To get estimates, first add your Claude API key. ',
+      !key && h('p', {}, 'To get estimates, first add a free Gemini key. ',
         h('button', { class: 'text', onclick: () => go('settings') }, 'Open Settings')),
       food.photo && h('img', { class: 'photo', src: food.photo, alt: 'Your food' }),
       food.error && h('p', { class: 'error', role: 'alert' }, food.error),
@@ -195,15 +195,17 @@ const SCREENS = {
   },
 
   settings() {
-    const input = h('input', { type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'sk-ant-…' });
+    const input = h('input', { type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'Paste your key here' });
     input.value = localStorage.getItem('ns.key') || '';
     const status = h('p', { class: 'dim', role: 'status' });
     const restore = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: (ev) => importBackup(ev.target.files[0]) });
 
     return [h('div', { class: 'stack' },
       h('h1', {}, 'Settings'),
-      h('label', { class: 'field' }, 'Claude API key', input),
-      h('p', { class: 'dim' }, 'Only needed for food pictures. Create one at platform.claude.com. It is saved on this phone and sent only to Claude.'),
+      h('label', { class: 'field' }, 'API key for food pictures', input),
+      h('p', { class: 'dim' }, 'Use a free Gemini key from ',
+        h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'Google AI Studio'),
+        '. A Claude key works too. The key is saved on this phone and sent only to the service it belongs to.'),
       h('button', { class: 'primary', onclick: () => {
         const value = input.value.trim();
         if (value) localStorage.setItem('ns.key', value); else localStorage.removeItem('ns.key');
