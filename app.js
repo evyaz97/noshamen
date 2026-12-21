@@ -1,0 +1,388 @@
+import { EXERCISES, PARTS } from './exercises.js';
+import { shrink, estimate } from './food.js';
+
+// ---------- Saved data (stays on this phone) ----------
+// log:    { "2026-12-22": [{ id, exId, name, fields, sets: [{ reps: 10, kg: 40 }] }] }
+// custom: exercises you added yourself, same shape as in exercises.js
+const load = (key, fallback) => {
+  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+};
+const save = (key, value) => {
+  try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+  catch { alert("Couldn't save: storage is full or blocked."); return false; }
+};
+let log = load('ns.log', {});
+let custom = load('ns.custom', []);
+
+// ---------- Small helpers ----------
+const $ = (sel) => document.querySelector(sel);
+const view = $('#view');
+const sheet = $('#sheet');
+
+// h('p', { class: 'dim' }, 'text') builds an element. Text is never parsed as HTML.
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...children.flat().filter((c) => c != null && c !== false));
+  return el;
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+const toKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const fromKey = (key) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d); };
+const today = () => toKey(new Date());
+const dayLabel = (key) => key === today() ? 'Today'
+  : fromKey(key).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+
+const UNITS = { reps: 'reps', kg: 'kg', m: 'm', km: 'km', min: 'min', sec: 'sec' };
+const setText = (set, fields) =>
+  fields.filter((f) => set[f] != null).map((f) => `${set[f]} ${UNITS[f]}`).join(' × ');
+const setsText = (entry) => {
+  const texts = entry.sets.map((s) => setText(s, entry.fields));
+  return texts.length > 1 && texts.every((t) => t === texts[0])
+    ? `${texts.length} sets of ${texts[0]}` : texts.join(', ');
+};
+
+const pool = () => [...EXERCISES, ...custom];
+function lastTime(exId, before) {
+  for (const key of Object.keys(log).filter((k) => k <= before).sort().reverse()) {
+    const entry = log[key].findLast((e) => e.exId === exId);
+    if (entry) return { key, entry };
+  }
+  return null;
+}
+
+// ---------- Screens ----------
+let tab = 'calendar';
+let day = today();              // selected day; new exercises are saved to it
+let month = fromKey(day);       // any date inside the month on screen
+let place = 'all';
+let part = 'All';
+let food = { photo: null, hint: '', result: null, error: '', busy: false };
+
+function render() {
+  view.replaceChildren(...SCREENS[tab]());
+  document.querySelectorAll('#tabs button').forEach((b) =>
+    b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+}
+function go(next) { tab = next; render(); scrollTo(0, 0); }
+
+const SCREENS = {
+  calendar() {
+    const y = month.getFullYear(), m = month.getMonth();
+    const move = (by) => { month = new Date(y, m + by, 1); render(); };
+    const blanks = new Date(y, m, 1).getDay();
+    const count = new Date(y, m + 1, 0).getDate();
+    const entries = log[day] || [];
+
+    return [h('div', { class: 'stack' },
+      h('div', { class: 'bar' },
+        h('button', { 'aria-label': 'Previous month', onclick: () => move(-1) }, '←'),
+        h('h1', {}, month.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })),
+        h('button', { 'aria-label': 'Next month', onclick: () => move(1) }, '→')),
+      h('div', { class: 'month' },
+        ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => h('span', {}, d)),
+        Array.from({ length: blanks }, () => h('i')),
+        Array.from({ length: count }, (_, i) => {
+          const key = toKey(new Date(y, m, i + 1));
+          const done = log[key]?.length;
+          return h('button', {
+            class: `${key === today() ? 'today' : ''} ${done ? 'done' : ''}`,
+            'aria-pressed': String(key === day),
+            'aria-label': `${dayLabel(key)}${done ? `, ${done} logged` : ''}`,
+            onclick: () => { day = key; render(); },
+          }, String(i + 1));
+        })),
+      h('div', { class: 'bar' },
+        h('h2', {}, dayLabel(day)),
+        (day !== today() || toKey(month).slice(0, 7) !== today().slice(0, 7)) &&
+          h('button', { class: 'text', onclick: () => { day = today(); month = new Date(); render(); } }, 'Go to today')),
+      entries.length
+        ? h('ul', { class: 'list' }, entries.map((e) => h('li', {},
+            h('button', { onclick: () => openLog(e, e) },
+              h('span', { class: 'name' }, e.name), h('span', { class: 'dim' }, setsText(e))))))
+        : h('p', { class: 'dim' }, 'Nothing logged on this day.'),
+      h('button', { class: 'primary', onclick: () => go('exercises') }, 'Add exercise'))];
+  },
+
+  exercises() {
+    const shown = pool().filter((e) =>
+      (place === 'all' || e.place === place || e.place === 'both') &&
+      (part === 'All' || (part === 'HYROX' ? e.race : e.part === part)));
+    const select = h('select', { 'aria-label': 'Body part', onchange: (ev) => { part = ev.target.value; render(); } },
+      [['All', 'All body parts'], ['HYROX', 'HYROX race stations'], ...PARTS.map((p) => [p, p])]
+        .map(([value, label]) => h('option', { value, selected: value === part }, label)));
+
+    return [h('div', { class: 'stack' },
+      h('h1', {}, 'Exercises'),
+      day !== today() && h('div', { class: 'bar notice' },
+        h('span', {}, `Adding to ${dayLabel(day)}`),
+        h('button', { class: 'text', onclick: () => { day = today(); month = new Date(); render(); } }, 'Use today')),
+      h('div', { class: 'segments' }, [['all', 'All'], ['gym', 'Gym'], ['out', 'No gym']].map(([value, label]) =>
+        h('button', { 'aria-pressed': String(place === value), onclick: () => { place = value; render(); } }, label))),
+      select,
+      shown.length
+        ? h('ul', { class: 'list' }, shown.map((e) => h('li', {},
+            h('button', { onclick: () => openLog(e) },
+              h('span', { class: 'name' }, e.name),
+              h('span', { class: 'dim' }, e.part, e.race && h('span', { class: 'race' }, ` · Race: ${e.race}`))))))
+        : h('p', { class: 'dim' }, 'No exercises match. Change the filters or add your own.'),
+      h('button', { class: 'secondary', onclick: openNewExercise }, 'Create your own exercise'))];
+  },
+
+  food() {
+    const key = localStorage.getItem('ns.key');
+    const pick = async (ev) => {
+      const file = ev.target.files[0];
+      if (!file) return;
+      try { food = { photo: await shrink(file), hint: '', result: null, error: '', busy: false }; }
+      catch (e) { food = { photo: null, hint: '', result: null, error: e.message, busy: false }; }
+      if (tab === 'food') render();
+    };
+    const camera = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: pick });
+    const library = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: pick });
+    const run = async () => {
+      const current = food;
+      Object.assign(current, { busy: true, error: '', result: null });
+      render();
+      try { current.result = await estimate(current.photo, current.hint.trim(), key); }
+      catch (e) { current.error = e.message; }
+      current.busy = false;
+      if (tab === 'food' && food === current) render();
+    };
+    const r = food.result;
+
+    return [h('div', { class: 'stack' },
+      h('h1', {}, 'Food'),
+      !key && h('p', {}, 'To get estimates, first add your Claude API key. ',
+        h('button', { class: 'text', onclick: () => go('settings') }, 'Open Settings')),
+      food.photo && h('img', { class: 'photo', src: food.photo, alt: 'Your food' }),
+      food.error && h('p', { class: 'error', role: 'alert' }, food.error),
+      r && h('div', { class: 'stack', role: 'status' },
+        h('h2', {}, r.dish),
+        h('div', { class: 'totals' },
+          h('div', {}, h('b', {}, `~${r.calories}`), 'calories'),
+          h('div', {}, h('b', {}, `~${r.protein_g} g`), 'protein')),
+        h('ul', { class: 'items' }, r.items.map((i) =>
+          h('li', {}, h('span', {}, i.name), h('span', {}, `${i.calories} cal, ${i.protein_g} g`)))),
+        h('p', { class: 'dim' }, r.note)),
+      food.photo && key && [
+        h('label', { class: 'field' }, 'Anything the photo doesn’t show? (optional)',
+          (() => {
+            const input = h('input', { type: 'text', placeholder: 'e.g. fried in butter, 200 g chicken', disabled: food.busy,
+              oninput: (ev) => { food.hint = ev.target.value; } });
+            input.value = food.hint;
+            return input;
+          })()),
+        h('button', { class: 'primary', disabled: food.busy, onclick: run },
+          food.busy ? 'Estimating…' : r ? 'Estimate again' : 'Estimate calories and protein')],
+      camera, library,
+      h('button', { class: food.photo ? 'secondary' : 'primary', disabled: food.busy, onclick: () => camera.click() },
+        food.photo ? 'Take a new picture' : 'Take a picture'),
+      h('button', { class: 'secondary', disabled: food.busy, onclick: () => library.click() }, 'Choose from photos'))];
+  },
+
+  settings() {
+    const input = h('input', { type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'sk-ant-…' });
+    input.value = localStorage.getItem('ns.key') || '';
+    const status = h('p', { class: 'dim', role: 'status' });
+    const restore = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: (ev) => importBackup(ev.target.files[0]) });
+
+    return [h('div', { class: 'stack' },
+      h('h1', {}, 'Settings'),
+      h('label', { class: 'field' }, 'Claude API key', input),
+      h('p', { class: 'dim' }, 'Only needed for food pictures. Create one at platform.claude.com. It is saved on this phone and sent only to Claude.'),
+      h('button', { class: 'primary', onclick: () => {
+        const value = input.value.trim();
+        if (value) localStorage.setItem('ns.key', value); else localStorage.removeItem('ns.key');
+        status.textContent = value ? 'Key saved.' : 'Key removed.';
+      } }, 'Save key'),
+      status,
+      h('h2', {}, 'Backup'),
+      h('p', { class: 'dim' }, 'Your workouts exist only on this phone. Save a backup now and then. The API key is not included.'),
+      h('button', { class: 'secondary', onclick: exportBackup }, 'Save a backup'),
+      restore,
+      h('button', { class: 'secondary', onclick: () => restore.click() }, 'Restore a backup'))];
+  },
+};
+
+// ---------- Log sheet ----------
+// source: an exercise from the pool, or a saved entry when editing
+function openLog(source, editing) {
+  const exId = editing ? editing.exId : source.id;
+  const info = pool().find((e) => e.id === exId);
+  const fields = source.fields;
+  const targetDay = day;
+  const last = lastTime(exId, targetDay);
+  // Start from last time's numbers, so usually only small changes are needed.
+  const start = editing ? editing.sets : last?.entry.sets;
+  let sets = (start?.length ? start : [{}]).map((s) => ({ ...s }));
+
+  const error = h('p', { class: 'error', role: 'alert' });
+  const rows = h('div', { class: 'stack' });
+  const drawRows = () => rows.replaceChildren(...sets.map((set, i) => h('div', { class: 'set' },
+    h('b', {}, String(i + 1)),
+    fields.map((f) => {
+      const input = h('input', { type: 'text', inputmode: f === 'reps' ? 'numeric' : 'decimal', placeholder: '0',
+        'aria-label': `Set ${i + 1} ${UNITS[f]}`,
+        onfocus: (ev) => ev.target.select(),
+        oninput: (ev) => { set[f] = ev.target.value; } });
+      input.value = set[f] ?? '';
+      return h('label', {}, input, h('span', {}, UNITS[f]));
+    }),
+    sets.length > 1 && h('button', { 'aria-label': `Remove set ${i + 1}`, class: 'danger',
+      onclick: () => { sets.splice(i, 1); drawRows(); } }, '✕'))));
+  drawRows();
+
+  const commit = () => {
+    const clean = [];
+    for (const set of sets) {
+      const out = {};
+      for (const f of fields) {
+        const raw = String(set[f] ?? '').trim().replace(',', '.');
+        if (raw === '') continue;
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 0) { error.textContent = `"${set[f]}" is not a number.`; return; }
+        if (n > 0) out[f] = n;
+      }
+      if (Object.keys(out).some((f) => f !== 'kg')) clean.push(out);
+      else if (out.kg) { error.textContent = `Fill in the ${UNITS[fields[0]]} too.`; return; }
+    }
+    if (!clean.length) { error.textContent = 'Fill in at least one set.'; return; }
+    const next = structuredClone(log);
+    if (editing) next[targetDay].find((e) => e.id === editing.id).sets = clean;
+    else (next[targetDay] ||= []).push({ id: crypto.randomUUID(), exId, name: source.name, fields, sets: clean });
+    if (!save('ns.log', next)) return;
+    log = next;
+    sheet.close();
+    month = fromKey(targetDay);
+    go('calendar');
+  };
+
+  const remove = () => {
+    if (!confirm(`Delete ${source.name} from this day?`)) return;
+    const next = structuredClone(log);
+    next[targetDay] = next[targetDay].filter((e) => e.id !== editing.id);
+    if (!next[targetDay].length) delete next[targetDay];
+    if (!save('ns.log', next)) return;
+    log = next;
+    sheet.close();
+    render();
+  };
+
+  const removeCustom = () => {
+    if (!confirm(`Remove ${source.name} from your exercises? Saved workouts stay.`)) return;
+    const next = custom.filter((e) => e.id !== exId);
+    if (!save('ns.custom', next)) return;
+    custom = next;
+    sheet.close();
+    render();
+  };
+
+  sheet.replaceChildren(h('div', { class: 'stack' },
+    h('div', { class: 'bar' },
+      h('h2', {}, source.name),
+      h('button', { class: 'text', onclick: () => sheet.close() }, 'Cancel')),
+    info?.how && h('p', {}, info.how),
+    info?.race && h('p', { class: 'race' }, `Race distance: ${info.race}`),
+    !editing && last && h('p', { class: 'dim' }, `Last time (${dayLabel(last.key)}): ${setsText(last.entry)}`),
+    rows,
+    h('button', { class: 'secondary', onclick: () => { sets.push({ ...sets.at(-1) }); drawRows(); } }, 'Add set'),
+    error,
+    h('button', { class: 'primary', onclick: commit }, editing ? 'Save changes' : `Save to ${dayLabel(targetDay)}`),
+    editing && h('button', { class: 'danger', onclick: remove }, 'Delete'),
+    !editing && custom.some((e) => e.id === exId) && h('button', { class: 'danger', onclick: removeCustom }, 'Remove from my exercises')));
+  sheet.showModal();
+}
+
+function openNewExercise() {
+  const name = h('input', { type: 'text', maxlength: '60' });
+  const partSelect = h('select', {}, PARTS.map((p) => h('option', { selected: p === part }, p)));
+  const placeSelect = h('select', {}, [['both', 'Anywhere'], ['gym', 'Gym only'], ['out', 'No gym']]
+    .map(([value, label]) => h('option', { value }, label)));
+  const checks = Object.keys(UNITS).map((f) => h('input', { type: 'checkbox', value: f, checked: f === 'reps' || f === 'kg' }));
+  const error = h('p', { class: 'error', role: 'alert' });
+
+  const commit = () => {
+    const fields = checks.filter((c) => c.checked).map((c) => c.value);
+    if (!name.value.trim()) { error.textContent = 'Give it a name.'; return; }
+    if (!fields.some((f) => f !== 'kg')) { error.textContent = 'Pick at least one thing to track besides kg.'; return; }
+    // kg goes last, so sets read "200 m × 20 kg"
+    fields.sort((a, b) => (a === 'kg') - (b === 'kg'));
+    const next = [...custom, { id: `my-${crypto.randomUUID()}`, name: name.value.trim(), part: partSelect.value, place: placeSelect.value, fields }];
+    if (!save('ns.custom', next)) return;
+    custom = next;
+    part = partSelect.value;
+    place = 'all';
+    sheet.close();
+    render();
+  };
+
+  sheet.replaceChildren(h('div', { class: 'stack' },
+    h('div', { class: 'bar' }, h('h2', {}, 'New exercise'),
+      h('button', { class: 'text', onclick: () => sheet.close() }, 'Cancel')),
+    h('label', { class: 'field' }, 'Name', name),
+    h('label', { class: 'field' }, 'Body part', partSelect),
+    h('label', { class: 'field' }, 'Where', placeSelect),
+    h('div', {}, 'What to track', h('div', { class: 'checks' }, checks.map((c) => h('label', {}, c, UNITS[c.value])))),
+    error,
+    h('button', { class: 'primary', onclick: commit }, 'Create')));
+  sheet.showModal();
+}
+
+// ---------- Backup ----------
+async function exportBackup() {
+  const file = new File([JSON.stringify({ app: 'NoShamen', log, custom }, null, 1)],
+    `noshamen-${today()}.json`, { type: 'application/json' });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(file);
+  h('a', { href: url, download: file.name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+const validFields = (f) => Array.isArray(f) && f.length > 0 && f.every((x) => Object.hasOwn(UNITS, x));
+const validBackup = (d) => d?.app === 'NoShamen' && d.log && typeof d.log === 'object' && Array.isArray(d.custom)
+  && Object.entries(d.log).every(([key, list]) => /^\d{4}-\d\d-\d\d$/.test(key) && Array.isArray(list)
+    && list.every((e) => e?.id && e.name && validFields(e.fields) && Array.isArray(e.sets)))
+  && d.custom.every((e) => e?.id && e.name && validFields(e.fields));
+
+async function importBackup(file) {
+  if (!file) return;
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { /* handled below */ }
+  if (!validBackup(data)) { alert("That file isn't a NoShamen backup."); return; }
+  if (!confirm(`Replace everything on this phone with this backup (${Object.keys(data.log).length} training days)?`)) return;
+  if (!save('ns.log', data.log)) return;
+  log = data.log;
+  if (save('ns.custom', data.custom)) custom = data.custom;
+  go('calendar');
+}
+
+// ---------- Start ----------
+$('#tabs').addEventListener('click', (ev) => {
+  const next = ev.target.closest('button')?.dataset.tab;
+  if (!next) return;
+  // Opening Exercises from the tab bar always means "log for today".
+  if (next === 'exercises') { day = today(); month = new Date(); }
+  go(next);
+});
+
+// If the app was left open overnight, move on to the new day.
+let openedOn = today();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || openedOn === today()) return;
+  if (day === openedOn && !sheet.open) { day = today(); month = new Date(); }
+  openedOn = today();
+  if (!sheet.open) render();
+});
+
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.warn);
+render();
