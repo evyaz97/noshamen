@@ -172,7 +172,8 @@ li.row { padding: 10px 0; }
 .list .remove { width: 44px; flex: none; min-height: 44px; padding: 0; text-align: center; color: var(--dim); }
 input[type="date"] { -webkit-appearance: none; appearance: none; min-width: 0; text-align: left; }
 
-.home-text .secondary { margin-top: 6px; background: rgb(255 255 255 / .16); color: #fff; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
+.home-text .secondary { background: rgb(255 255 255 / .16); color: #fff; }
 
 /* Race simulation */
 .progress { display: flex; gap: 3px; }

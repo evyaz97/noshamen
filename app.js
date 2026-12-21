@@ -2,6 +2,7 @@ import { EXERCISES, PARTS } from './exercises.js';
 import { shrink, estimate } from './food.js';
 import { shame } from './shame.js';
 import { DEFAULT_RACE, countdown } from './countdown.js';
+import { surprise } from './surprise.js';
 import { steps, total, clock, toSplits } from './sim.js';
 
 // ---------- Saved data (stays on this phone) ----------
@@ -134,8 +135,12 @@ const SCREENS = {
         raceCountdown(),
         shameMeter(),
         h('button', { class: 'primary', onclick: () => { day = today(); month = new Date(); go('exercises'); } }, 'Log a workout'),
-        h('button', { class: 'secondary', onclick: () => go('sim') }, running ? 'Back to your simulation' : 'Race simulation')))];
+        h('div', { class: 'pair' },
+          h('button', { class: 'secondary', onclick: () => go('sim') }, running ? 'Resume race' : 'Race simulation'),
+          h('button', { class: 'secondary', onclick: () => go('surprise') }, 'Surprise me'))))];
   },
+
+  surprise: () => [surpriseScreen()],
 
   sim() { return [running ? simRunning() : simSetup()]; },
 
@@ -314,6 +319,62 @@ function removeEntry(key, entry) {
   render();
 }
 
+// ---------- Surprise workout ----------
+// Kept until it's done or the day ends, so closing the app doesn't lose it.
+function rollSurprise(mode) {
+  const made = { ...surprise(mode), day: today() };
+  save('ns.surprise', made);
+  return made;
+}
+
+function surpriseScreen() {
+  let plan = load('ns.surprise', null);
+  if (plan?.day !== today()) plan = rollSurprise(plan?.mode || 'gym');
+  // Weights come from the last time you did the exercise
+  const items = plan.items.map((item) => {
+    const info = infoOf(item);
+    const kg = info.fields.includes('kg') ? lastTime(item.id, today())?.entry.sets.at(-1).kg : undefined;
+    return { ...item, info, kg };
+  });
+  const roll = (mode) => { rollSurprise(mode); render(); };
+  const amount = (i) => (i.unit === 'km' && i.amount < 1 ? `${i.amount * 1000} m` : `${i.amount} ${i.unit}`) + (i.kg ? ` × ${i.kg} kg` : '');
+
+  return h('div', { class: 'stack' },
+    h('h1', {}, 'Surprise workout'),
+    h('div', { class: 'segments' }, [['gym', 'Gym'], ['out', 'No gym']].map(([value, label]) =>
+      h('button', { 'aria-pressed': String(value === plan.mode), onclick: () => { if (value !== plan.mode) roll(value); } }, label))),
+    h('h2', {}, plan.rounds > 1 ? `${plan.rounds} rounds` : 'Once through, in order'),
+    h('ol', { class: 'card list' }, items.map((i) => h('li', {},
+      h('button', { class: 'row', onclick: () => openHow(i.info) },
+        h('span', { class: 'name' }, i.info.name), h('span', { class: 'dim' }, amount(i)))))),
+    h('button', { class: 'primary', onclick: () => finishSurprise(plan, items) }, 'I did it'),
+    h('button', { class: 'secondary', onclick: () => roll(plan.mode) }, 'Give me another one'));
+}
+
+function finishSurprise(plan, items) {
+  const entries = new Map();   // the same exercise twice becomes one entry with more sets
+  for (const { id, amount, unit, kg, info } of items) {
+    if (!entries.has(id)) entries.set(id, { id: crypto.randomUUID(), exId: id, name: info.name, fields: info.fields, sets: [] });
+    for (let n = 0; n < plan.rounds; n++) entries.get(id).sets.push({ [unit]: amount, ...(kg && { kg }) });
+  }
+  const next = structuredClone(log);
+  (next[today()] ||= []).push(...entries.values());
+  if (!save('ns.log', next)) return;
+  log = next;
+  localStorage.removeItem('ns.surprise');
+  day = today();
+  month = new Date();
+  go('calendar');
+}
+
+function openHow(info) {
+  sheet.replaceChildren(h('div', { class: 'stack' },
+    h('div', { class: 'bar' }, h('h2', {}, info.name),
+      h('button', { class: 'text', onclick: () => sheet.close() }, 'Close')),
+    h('p', {}, info.how)));
+  sheet.showModal();
+}
+
 // ---------- Race simulation ----------
 let simMode = 'gym';
 let simSize = 'full';
@@ -484,6 +545,20 @@ function removeFood(key, entry) {
 // Sets being typed are kept as a draft, so they survive iPhone closing the app between sets.
 const clearDraft = () => localStorage.removeItem('ns.draft');
 sheet.addEventListener('close', clearDraft);
+
+// Tapping outside a window closes it. The press has to start outside too,
+// so selecting text and letting go outside doesn't count.
+const outside = (ev) => {
+  const box = sheet.getBoundingClientRect();
+  return ev.target === sheet && (ev.clientY < box.top || ev.clientY > box.bottom || ev.clientX < box.left || ev.clientX > box.right);
+};
+let pressedOutside = false;
+sheet.addEventListener('pointerdown', (ev) => { pressedOutside = outside(ev); });
+sheet.addEventListener('click', (ev) => {
+  if (!pressedOutside || !outside(ev)) return;
+  if (localStorage.getItem('ns.draft') && !confirm('Close without saving what you typed?')) return;
+  sheet.close();
+});
 function reopenDraft() {
   const draft = load('ns.draft', null);
   if (!draft) return;

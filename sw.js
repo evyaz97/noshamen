@@ -1,7 +1,7 @@
 // Uses the newest version when online, and the saved copy when offline.
 const CACHE = 'noshamen';
 const HERO = 'https://img.redbull.com/images/c_crop,x_1723,y_0,h_2560,w_1440/c_fill,w_1290,h_2293/q_auto:good,f_webp/redbullcom/2025/6/5/xomkobe2gyp50i8z7kj2/joanna-wietrzyk-hyrox-major-hong-kong-2024';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'exercises.js', 'food.js', 'shame.js', 'sim.js', 'countdown.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'exercises.js', 'food.js', 'shame.js', 'sim.js', 'countdown.js', 'surprise.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => Promise.all([
