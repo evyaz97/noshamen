@@ -144,8 +144,8 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 /* Home: always dark, because the photo is */
 .on-home { background: #0b0d0c; }
 .home { position: fixed; inset: 0 0 calc(env(safe-area-inset-bottom) + 61px); overflow: hidden; background: #0b0d0c; color: #fff; }
-.home img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 30%; opacity: .85; }
-.home::after { content: ""; position: absolute; inset: 35% 0 0; background: linear-gradient(transparent, rgb(11 13 12 / .92) 75%); }
+.home img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; opacity: .85; }
+.home::after { content: ""; position: absolute; inset: 25% 0 0; background: linear-gradient(transparent, rgb(11 13 12 / .62) 35%, rgb(11 13 12 / .95) 80%); }
 .home-text { position: absolute; z-index: 1; inset: auto 0 0; max-width: 560px; margin: 0 auto; padding: 0 20px 24px; display: grid; gap: 4px; }
 .home-text .primary { margin-top: 16px; }
 .countdown { padding: 0; text-align: left; color: #fff; display: grid; gap: 14px; }
@@ -186,3 +186,5 @@ input[type="date"] { -webkit-appearance: none; appearance: none; min-width: 0; t
 #total, .result { font-variant-numeric: tabular-nums; }
 .sim .done { min-height: 120px; font-size: 30px; }
 .result { font-size: 46px; line-height: 1.1; font-weight: 750; }
+.secret { -webkit-text-security: disc; }
+.link { display: grid; place-items: center; min-height: 44px; }

@@ -23,6 +23,9 @@ let foods = load('ns.food', {});
 let race = load('ns.race', DEFAULT_RACE);
 let running = load('ns.sim', null);   // race simulation in progress: { mode, size, start, marks }
 
+// Opening photo, loaded from Red Bull's site. sw.js keeps a copy on the phone and has the same address.
+const HERO = 'https://img.redbull.com/images/c_crop,x_1723,y_0,h_2560,w_1440/c_fill,w_1290,h_2293/q_auto:good,f_webp/redbullcom/2025/6/5/xomkobe2gyp50i8z7kj2/joanna-wietrzyk-hyrox-major-hong-kong-2024';
+
 // ---------- Small helpers ----------
 const $ = (sel) => document.querySelector(sel);
 const view = $('#view');
@@ -126,7 +129,7 @@ function go(next) { tab = next; render(); scrollTo(0, 0); }
 const SCREENS = {
   home() {
     return [h('div', { class: 'home' },
-      h('img', { src: 'hero.jpg', alt: '' }),
+      h('img', { src: HERO, crossorigin: 'anonymous', alt: '' }),
       h('div', { class: 'home-text' },
         raceCountdown(),
         shameMeter(),
@@ -270,28 +273,33 @@ const SCREENS = {
   },
 
   settings() {
-    const input = h('input', { type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', placeholder: 'Paste your key here' });
-    input.value = localStorage.getItem('ns.key') || '';
-    const status = h('p', { class: 'dim', role: 'status' });
+    const key = localStorage.getItem('ns.key');
+    // Not type="password", or iPhone offers to save it as a login
+    const input = h('input', { type: 'text', class: 'secret', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off',
+      spellcheck: 'false', placeholder: 'Paste API key', 'aria-label': 'API key' });
     const restore = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: (ev) => importBackup(ev.target.files[0]) });
 
     return [h('div', { class: 'stack' },
       h('h1', {}, 'Settings'),
-      h('label', { class: 'field' }, 'API key for food pictures', input),
-      h('p', { class: 'dim' }, 'Use a free Gemini key from ',
-        h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'Google AI Studio'),
-        '. A Claude key works too. The key is saved on this phone and sent only to the service it belongs to.'),
-      h('button', { class: 'primary', onclick: () => {
-        const value = input.value.trim();
-        if (value) localStorage.setItem('ns.key', value); else localStorage.removeItem('ns.key');
-        status.textContent = value ? 'Key saved.' : 'Key removed.';
-      } }, 'Save key'),
-      status,
-      h('h2', {}, 'Backup'),
-      h('p', { class: 'dim' }, 'Your workouts exist only on this phone. Save a backup now and then. The API key is not included.'),
-      h('button', { class: 'secondary', onclick: exportBackup }, 'Save a backup'),
-      restore,
-      h('button', { class: 'secondary', onclick: () => restore.click() }, 'Restore a backup'))];
+      h('section', { class: 'card pad stack' },
+        h('h2', {}, 'Food pictures'),
+        key
+          ? h('div', { class: 'bar' },
+              h('span', {}, `${key.startsWith('sk-ant') ? 'Claude' : 'Gemini'} key saved`),
+              h('button', { class: 'danger', onclick: () => {
+                if (confirm('Remove the API key?')) { localStorage.removeItem('ns.key'); render(); }
+              } }, 'Remove'))
+          : [input,
+             h('button', { class: 'primary', onclick: () => {
+               const value = input.value.trim();
+               if (value) { localStorage.setItem('ns.key', value); render(); } else input.focus();
+             } }, 'Save key'),
+             h('a', { class: 'link', href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'Get a free Gemini key')]),
+      h('section', { class: 'card pad stack' },
+        h('h2', {}, 'Backup'),
+        restore,
+        h('button', { class: 'secondary', onclick: exportBackup }, 'Save a backup'),
+        h('button', { class: 'secondary', onclick: () => restore.click() }, 'Restore a backup')))];
   },
 };
 
