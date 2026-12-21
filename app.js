@@ -372,7 +372,7 @@ function openHow(info) {
     h('div', { class: 'bar' }, h('h2', {}, info.name),
       h('button', { class: 'text', onclick: () => sheet.close() }, 'Close')),
     h('p', {}, info.how)));
-  sheet.showModal();
+  showSheet();
 }
 
 // ---------- Race simulation ----------
@@ -482,7 +482,7 @@ function openResult(entry) {
     h('ol', { class: 'items' }, list.map((s, i) =>
       h('li', {}, h('span', {}, infoOf(s).name), h('span', {}, clock(splits[i]))))),
     h('button', { class: 'danger', onclick: () => removeEntry(key, entry) }, 'Delete')));
-  sheet.showModal();
+  showSheet();
 }
 
 function tick() {
@@ -546,16 +546,20 @@ function removeFood(key, entry) {
 const clearDraft = () => localStorage.removeItem('ns.draft');
 sheet.addEventListener('close', clearDraft);
 
-// Tapping outside a window closes it. The press has to start outside too,
-// so selecting text and letting go outside doesn't count.
-const outside = (ev) => {
-  const box = sheet.getBoundingClientRect();
-  return ev.target === sheet && (ev.clientY < box.top || ev.clientY > box.bottom || ev.clientX < box.left || ev.clientX > box.right);
-};
+// #sheet covers the whole screen and its only child is the visible window. So a tap outside the
+// window is a normal tap on #sheet. (iPhone doesn't reliably report taps on a dialog's ::backdrop.)
+function showSheet() {
+  const panel = sheet.firstElementChild;
+  panel.tabIndex = -1;
+  sheet.showModal();
+  panel.focus({ preventScroll: true });   // otherwise the first button gets focus and an outline
+}
+
+// The press has to start outside too, so selecting text and letting go outside doesn't count.
 let pressedOutside = false;
-sheet.addEventListener('pointerdown', (ev) => { pressedOutside = outside(ev); });
+sheet.addEventListener('pointerdown', (ev) => { pressedOutside = ev.target === sheet; });
 sheet.addEventListener('click', (ev) => {
-  if (!pressedOutside || !outside(ev)) return;
+  if (!pressedOutside || ev.target !== sheet) return;
   if (localStorage.getItem('ns.draft') && !confirm('Close without saving what you typed?')) return;
   sheet.close();
 });
@@ -648,7 +652,7 @@ function openLog(source, editing, draftSets) {
     h('button', { class: 'primary', onclick: commit }, editing ? 'Save changes' : `Save to ${dayLabel(targetDay)}`),
     editing && h('button', { class: 'danger', onclick: () => removeEntry(targetDay, editing) }, 'Delete'),
     !editing && custom.some((e) => e.id === exId) && h('button', { class: 'danger', onclick: removeCustom }, 'Remove from my exercises')));
-  sheet.showModal();
+  showSheet();
 }
 
 function openNewExercise() {
@@ -683,7 +687,7 @@ function openNewExercise() {
     h('div', {}, 'What to track', h('div', { class: 'checks' }, checks.map((c) => h('label', {}, c, UNITS[c.value])))),
     error,
     h('button', { class: 'primary', onclick: commit }, 'Create')));
-  sheet.showModal();
+  showSheet();
 }
 
 function openRace() {
@@ -707,7 +711,7 @@ function openRace() {
       else store(input.value);
     } }, 'Save'),
     race && h('button', { class: 'danger', onclick: () => store('') }, 'Remove race date')));
-  sheet.showModal();
+  showSheet();
 }
 
 // ---------- Backup ----------
