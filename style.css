@@ -7,6 +7,8 @@
   --ink: #141a17;
   --dim: #55615b;
   --accent: #0a6b43;
+  --friend: #b4500a;
+  --friend-on-accent: #ffbd8a;
   --tint: #d9eee3;
   --on-accent: #ffffff;
   --bad: #b3261e;
@@ -20,6 +22,8 @@
     --ink: #eef2f0;
     --dim: #a0aca6;
     --accent: #4fc58d;
+    --friend: #ff9f5c;
+    --friend-on-accent: #8a3500;
     --tint: #17392a;
     --on-accent: #08150e;
     --bad: #ff8a80;
@@ -89,13 +93,13 @@ button:active:not(:disabled) { opacity: .7; }
 .month span { font-size: 13px; color: var(--dim); padding: 4px 0; }
 .month button { position: relative; padding: 0; min-height: 46px; border-radius: 12px; font-variant-numeric: tabular-nums; }
 .month .today { color: var(--accent); font-weight: 700; }
-.month .done::after {
-  content: ""; position: absolute; left: 50%; bottom: 5px;
-  width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--accent);
-}
+.month .dots { position: absolute; inset: auto 0 5px; display: flex; justify-content: center; gap: 3px; padding: 0; }
+.dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.dots .friend { background: var(--friend); }
 .month .done { background: var(--tint); }
 .month [aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
-.month [aria-pressed="true"]::after { background: var(--on-accent); }
+.month [aria-pressed="true"] .me { background: var(--on-accent); }
+.month [aria-pressed="true"] .friend { background: var(--friend-on-accent); }
 
 /* Lists */
 .list { list-style: none; margin: 0; padding: 0 16px; }
@@ -128,6 +132,7 @@ dialog > div {
   border-radius: 22px 22px 0 0; background: var(--card); overflow-y: auto; overscroll-behavior: contain;
   cursor: auto; outline: none;
 }
+dialog > div:focus-visible { outline: none; }
 dialog::backdrop { background: rgb(0 0 0 / .5); }
 .set { display: flex; align-items: center; gap: 8px; }
 .set > b { width: 20px; color: var(--dim); font-weight: 400; }
@@ -181,6 +186,22 @@ input[type="date"] { -webkit-appearance: none; appearance: none; min-width: 0; t
 
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 6px; }
 .home-text .secondary { background: rgb(255 255 255 / .16); color: #fff; }
+
+/* Two people side by side */
+.duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.duo .column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.duo .list { padding: 0 12px; }
+.duo .empty { padding: 16px 12px; }
+.duo h2 { font-size: 17px; }
+.who { font-weight: 700; color: var(--accent); overflow-wrap: anywhere; }
+.who.friend { color: var(--friend); }
+.home .duo { margin-top: 16px; gap: 20px; }
+.home .duo .shame { margin-top: 0; font-size: 15px; }
+.segments button { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.items.versus li { display: grid; grid-template-columns: minmax(0, 1fr) 76px 76px; }
+.versus li > :not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.items.versus .who { color: var(--accent); overflow: hidden; text-overflow: ellipsis; }
+.items.versus .who.friend { color: var(--friend); }
 
 /* Race simulation */
 .progress { display: flex; gap: 3px; }
